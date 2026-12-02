@@ -146,6 +146,9 @@ function computeClock(sess, nowMs) {
 // handlingene henter skjermen tilstanden jevnlig (sync).
 let pending = 0
 let gen = 0
+// Skrivekøen for oppstillinger fra kampsida (lagreOppstilling).
+let oppsettKo = Promise.resolve()
+let oppsettNr = 0
 
 function applyState(matchId, st) {
   if (!st) return
@@ -504,6 +507,31 @@ export function useMatchMode() {
     if (session.value && session.value.status !== 'setup') return
     if (!isSupabaseConfigured) return writeSession(matchId, { status: 'setup', ...patch })
     await rpc('mm_lagre_oppsett', { p_match: matchId, p_lineup: patch.lineup }, matchId)
+  }
+
+  // Oppstillingen endret fra kampsida, der laget justeres rett på banen.
+  // Flata flytter seg i samme trykk. Skrivene går i kø, så to raske trykk
+  // lander i rekkefølge, og bare det siste svaret får tegne skjermen på nytt.
+  // Rører aldri en kamp i gang. false = ikke lagret.
+  async function lagreOppstilling(matchId, lineup) {
+    if (session.value?.match_id === matchId) {
+      if (session.value.status !== 'setup') return false
+      session.value = { ...session.value, lineup }
+    }
+    huskOppstilt([[matchId, lineup]])
+    if (!isSupabaseConfigured) {
+      if (!statusByMatch.value[matchId]) husk(matchId, 'setup')
+      return true
+    }
+    const nr = ++oppsettNr
+    const skriv = oppsettKo.then(() => supabase.rpc('mm_lagre_oppsett', { p_match: matchId, p_lineup: lineup }))
+    oppsettKo = skriv.then(() => {}, () => {})
+    let svar
+    try { svar = await skriv } catch (e) { svar = { error: e } }
+    if (nr !== oppsettNr) return !svar.error
+    if (svar.error) { await fetchSession(matchId); return false }
+    applyState(matchId, svar.data)
+    return svar.data?.ok !== false
   }
 
   // ── Kamphandlinger ───────────────────────────────────────────────────────────
@@ -899,7 +927,7 @@ export function useMatchMode() {
     now, serverOffset,
     startClockTick, stopClockTick,
     fetchSession, fetchSessionStatuses, fetchStints, fetchSeasonStints, perioderKjent: perioderFersk.kjent,
-    saveSetup, startMatch, pauseClock, resumeClock, endHalfAt, startNextHalf, startedEarlier, substitute, undoSubstitute, swapKeeper, swapFieldPositions, finishMatch, resetMatch,
+    saveSetup, lagreOppstilling, startMatch, pauseClock, resumeClock, endHalfAt, startNextHalf, startedEarlier, substitute, undoSubstitute, swapKeeper, swapFieldPositions, finishMatch, resetMatch,
     matchStints, isOnField, roleOf, positionOf, playerAtPosition, playingTimeByPlayer,
     adjustPlayingTime, undoAdjustment, movableSeconds
   }
