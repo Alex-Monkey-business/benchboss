@@ -6,7 +6,7 @@
 //
 // Lagfargen kommer fra kortet rundt (--accent-text), så banen er lik for
 // alle lag og drakta er lagets.
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { formationFor } from '../lib/formations'
 import { positionForSlot, positionShort, positionLabel } from '../lib/playerPositions'
 import { plasserLag, bytt } from '../lib/oppstilling'
@@ -16,20 +16,25 @@ import { useToast } from '../composables/useToast'
 import { meldEvent } from '../lib/sporing'
 
 // `plasser` og `benk` gir en fast oppstilling, slik den står for én kamp.
-// Da plasserer ikke appen noe selv. Kampsida bruker den: laget sjekkes og
-// justeres uten å gå inn i kampmodus. Med `kanEndre` eier kampsida lagringen:
-// banen melder byttet (`endre`) og hva som er valgt (`valg`), og linja som
-// sier hva neste trykk gjør, står i overskriften der.
+// Da plasserer ikke appen noe selv, og banen er bare til å se på. Kampsida
+// bruker den: laget skal kunne sjekkes uten å gå inn i kampmodus.
+//
+// `styrt`: banen er én av flere på samme tavle (treningskamper, flere lag
+// samme kveld). Da eier tavla både valget og lagringen, så en spiller kan
+// flyttes fra ett lag til et annet: banen melder bare trykket.
 const props = defineProps({
   team: { type: Object, default: null },
   spillere: { type: Array, required: true },
   spillform: { type: Number, default: 7 },
   kanEndre: { type: Boolean, default: false },
   plasser: { type: Object, default: null },
-  benk: { type: Array, default: null }
+  benk: { type: Array, default: null },
+  styrt: { type: Boolean, default: false },
+  // Med `styrt`: det som er valgt på denne banen, og om noe er valgt på tavla.
+  valgtHer: { type: Object, default: null },
+  velger: { type: Boolean, default: false }
 })
-
-const emit = defineEmits(['endre', 'valg'])
+const emit = defineEmits(['trykk'])
 
 const { laste, lagre } = useOppstilling()
 const { show: showToast } = useToast()
@@ -72,26 +77,22 @@ function gjettet(slotId, p) {
 
 // ── Bytte ──────────────────────────────────────────────────────────────────
 const valgt = ref(null) // { slot } | { benk: id }
-const erValgt = x => !!valgt.value && (x.slot ? valgt.value.slot === x.slot : valgt.value.benk === x.benk)
+const aktiv = computed(() => (props.styrt ? props.valgtHer : valgt.value))
+const erValgt = x => !!aktiv.value && (x.slot ? aktiv.value.slot === x.slot : aktiv.value.benk === x.benk)
 
 async function trykk(x) {
   if (!props.kanEndre) return
+  if (props.styrt) { emit('trykk', x); return }
   if (!valgt.value) { valgt.value = x; return }
   if (erValgt(x)) { valgt.value = null; return }
   const a = valgt.value
   valgt.value = null
   // To på benken: ingenting å bytte, det nye trykket blir valget.
   if (a.benk && x.benk) { valgt.value = x; return }
-  // To ledige plasser: heller ingenting å bytte.
-  const pl = oppstilling.value.plasser
-  if (a.slot && x.slot && !pl[a.slot] && !pl[x.slot]) { valgt.value = x; return }
-  const ny = bytt(pl, a, x)
-  meldEvent('oppstilling_byttet', { spillform: props.spillform, benk: !!(a.benk || x.benk), kamp: fast.value })
-  if (fast.value) { emit('endre', ny); return }
+  const ny = bytt(oppstilling.value.plasser, a, x)
+  meldEvent('oppstilling_byttet', { spillform: props.spillform, benk: !!(a.benk || x.benk) })
   if (!(await lagre(props.team.id, props.spillform, ny))) showToast('Fikk ikke lagret. Prøv igjen.', 'error')
 }
-watch(valgt, v => emit('valg', v))
-defineExpose({ slipp: () => { valgt.value = null } })
 
 async function tilbakestill() {
   valgt.value = null
@@ -115,9 +116,9 @@ const hint = computed(() => {
   <div class="lb">
     <!-- Ingen tekst over banen i ro. Linja er der for trenere, tom, så banen
          ikke hopper ned i det et navn velges og neste trykk skal treffe. -->
-    <p v-if="kanEndre && !fast" class="lb__hint" aria-live="polite">{{ hint }}</p>
+    <p v-if="kanEndre && !styrt" class="lb__hint" aria-live="polite">{{ hint }}</p>
 
-    <div class="lb__bane" :class="{ 'lb__bane--velger': valgt }">
+    <div class="lb__bane" :class="{ 'lb__bane--velger': styrt ? velger : valgt }">
       <svg class="lb__linjer" viewBox="0 0 68 96" aria-hidden="true">
         <rect v-for="i in 12" :key="i" x="0" :y="(i - 1) * 8" width="68" height="8" :class="i % 2 ? 'lb__stripe' : 'lb__stripe lb__stripe--lys'" />
         <g class="lb__kritt">

@@ -74,9 +74,9 @@ const routes = [
     component: () => import('./views/MatchModeView.vue')
   },
   {
+    // Lagene for kvelden står på kampsida nå. Gamle lenker følger med.
     path: '/kamp/:id/lagene',
-    name: 'kveld-lag',
-    component: () => import('./views/KveldLagView.vue')
+    redirect: to => `/kamp/${to.params.id}`
   },
   {
     path: '/statistikk',

@@ -26,10 +26,9 @@ import { useKlubbmerke } from '../composables/useKlubbmerke'
 import { relativeDateLabel, isPast, trimAbbrevDots } from '../lib/dateLabels'
 import { matchCta, harOppstilling } from '../lib/matchCta'
 import LagBane from '../components/LagBane.vue'
+import KveldTavle from '../components/KveldTavle.vue'
 import { useOppstilling } from '../composables/useOppstilling'
-import { PLAYERS_ON_PITCH_OPTIONS, formationFor } from '../lib/formations'
-import { plasserLag } from '../lib/oppstilling'
-import { positionForSlot, positionLabel, fitsPosition } from '../lib/playerPositions'
+import { PLAYERS_ON_PITCH_OPTIONS } from '../lib/formations'
 import { teamSlugFromName, teamSlugs, teamColorsForMatch, isHomeMatch as computeIsHomeMatch, isPlayed, teamLabel, isOurs } from '../lib/matchMeta'
 import { formatPhone, phoneE164, parsePhone } from '../lib/phone'
 import { meldEvent } from '../lib/sporing'
@@ -40,7 +39,7 @@ import { useSeasonTeams } from '../composables/useSeasonTeams'
 
 const route = useRoute()
 const router = useRouter()
-const { matches, matchPlayers, hentEnKamp, ensureMatches, updateMatch, setMatchCoaches, getCoachesForMatch, setMatchPlayers, fetchMatchPlayers, getPlayersForMatch, fetchMatchAbsences, fetchSeasonAbsences, getAbsencesForMatch, toggleAbsence, settFravaer, deleteMatch } = useMatches()
+const { matches, matchPlayers, hentEnKamp, ensureMatches, updateMatch, setMatchCoaches, getCoachesForMatch, setMatchPlayers, fetchMatchPlayers, getPlayersForMatch, fetchMatchAbsences, fetchSeasonAbsences, getAbsencesForMatch, toggleAbsence, deleteMatch } = useMatches()
 const { expenses, registerExpense, getExpenseForMatch, removeExpense } = useExpenses()
 const { coaches, fetchCoaches } = useCoaches()
 const { referees, fetchReferees, getRefereeByName, addReferee, updateReferee } = useReferees()
@@ -51,7 +50,7 @@ const { seasonTeams, teamsForSeason, seasonTeam } = useSeasonTeams()
 // en kamp fra i fjor skal ha fjorårets tropp.
 const lagAv = p => teamForSeason(p, match.value?.season_id)
 const { goals: allGoals, fetchMatchGoals, addGoal, removeGoal } = useMatchGoals()
-const { session: mmSession, stints: mmStintsAll, statusByMatch, oppstillingFor, oppstillingAv, lagreOppstilling, fetchSession: fetchMmSession, fetchStints: fetchMmStints } = useMatchMode()
+const { session: mmSession, stints: mmStintsAll, statusByMatch, oppstillingFor, oppstillingAv, fetchSession: fetchMmSession, fetchStints: fetchMmStints } = useMatchMode()
 const { seasons, ensureSeasons } = useSeasons()
 const { coach: currentCoach, activeCohort } = useAuth()
 const { usesReferees } = useFeatures()
@@ -701,7 +700,7 @@ const kampTropp = computed(() => {
 // når det åpnes: lagets faste plasser først, resten etter posisjonene. Før
 // stod sida tom til noen hadde vært innom oppsettet, selv om laget var klart.
 // `lag` er sesongens lag, der justeringene fra Tropp-banen ligger.
-const { hent: hentLagOppstilling, laste: lagetsPlasser } = useOppstilling()
+const { hent: hentLagOppstilling } = useOppstilling()
 const lagetsLag = computed(() => seasonTeam(teamColors.value[0]) || null)
 const laget = computed(() => {
   const id = match.value?.id
@@ -720,13 +719,8 @@ const laget = computed(() => {
       // et øyeblikk før det lagrede laget tok over.
       // Og bare i treningskamper: der plasserer kampoppsettet laget selv. I
       // seriekamper starter oppsettet med tom bane, og da skal sida si det.
-      if (!erTreningskamp.value || phase.value !== 'for' || hasLineup.value !== false) return null
-      // Tom tropp: banen står likevel der med ledige plasser, så laget kan
-      // settes opp herfra. Låst sesong har ingenting å sette opp.
-      if (!kampTropp.value.length) return isLocked.value ? null : { plasser: {}, benk: [] }
-      const lag = lagetsLag.value
-      const forslag = plasserLag(formationFor(spillform.value), kampTropp.value, lag ? lagetsPlasser(lag.id, spillform.value) : {}, spillform.value)
-      return { plasser: forslag.plasser, benk: forslag.benk }
+      if (!erTreningskamp.value || phase.value !== 'for' || hasLineup.value !== false || !kampTropp.value.length) return null
+      return { forslag: true }
     }
     plasser = Object.fromEntries(Object.entries(lineup).filter(([k, v]) => k !== 'plan' && v))
   }
@@ -735,187 +729,13 @@ const laget = computed(() => {
 })
 const lagetSpillere = computed(() => {
   if (!laget.value) return []
+  if (laget.value.forslag) return kampTropp.value
   const ider = new Set([...Object.values(laget.value.plasser), ...laget.value.benk])
   return players.value.filter(p => ider.has(p.id))
 })
 
-// ── Laget justeres rett på banen ────────────────────────────────────────────
-// Treningskamper før avspark: trykk på to for å bytte dem, ta ut en spiller,
-// legg til hvem som helst fra troppen, eller sett opp et helt lag. Uten å gå
-// inn i kampmodus, og uavhengig av hvem som spiller andre kamper samme kveld.
-// Seriekamper har lånespillere og lånegrense: der settes troppen i Tropp.
-const kanEndreLaget = computed(() => erTreningskamp.value && phase.value === 'for' && !isLocked.value && !!laget.value)
-const baneRef = ref(null)
-const baneValg = ref(null)   // { slot } | { benk: id } | null
-const erEget = p => !!p?.primary_team && teamColors.value.includes(p.primary_team)
-const valgtSpiller = computed(() => {
-  const v = baneValg.value
-  if (!v || !laget.value) return null
-  return getPlayerById(v.slot ? laget.value.plasser[v.slot] : v.benk) || null
-})
-const fornavn = p => (p?.name || '').trim().split(/\s+/)[0] || ''
-const lagetTittel = computed(() => {
-  if (phase.value === 'live') return 'På banen nå'
-  if (!kanEndreLaget.value || !baneValg.value) return 'Laget'
-  if (valgtSpiller.value) return `Bytt ${fornavn(valgtSpiller.value)} med …`
-  return positionLabel(positionForSlot(baneValg.value.slot, spillform.value))
-})
-function slippValg() { baneRef.value?.slipp(); baneValg.value = null }
-
-function vedValg(v) {
-  baneValg.value = v
-  // Ledig plass og ingen på benken: da er velgeren neste trykk uansett.
-  if (v?.slot && laget.value && !laget.value.plasser[v.slot] && !laget.value.benk.length) apneVelger(v.slot)
-}
-
-// Oppstillingen som lagres: bare spillere som er med i kampen, og en
-// bytteplan som fortsatt gir mening (inn fra benken, for en som står på banen).
-async function lagreLaget(plasser, tropp = kampTropp.value) {
-  const med = new Set(tropp.map(p => p.id))
-  const ren = {}
-  const sett = new Set()
-  for (const [slot, id] of Object.entries(plasser || {})) {
-    if (slot === 'plan' || !id || !med.has(id) || sett.has(id)) continue
-    ren[slot] = id
-    sett.add(id)
-  }
-  const plan = oppstillingAv(match.value.id)?.plan
-  const lineup = {
-    ...ren,
-    plan: (Array.isArray(plan) ? plan : []).filter(x => Array.isArray(x) && med.has(x[0]) && !sett.has(x[0]) && sett.has(x[1]))
-  }
-  const ok = await lagreOppstilling(match.value.id, lineup)
-  if (!ok) feilet()
-  return ok
-}
-
-// Hvem som er med i kampen, satt på én gang. Troppen er fortsatt laget minus
-// de som står over, pluss de som er hentet inn, så dette skriver de radene.
-async function settTroppen(ider) {
-  const id = match.value.id
-  const vil = new Set(ider)
-  const egne = players.value.filter(erEget)
-  const uteNa = new Set(matchAbsenceIds.value)
-  const skalUt = egne.filter(p => !vil.has(p.id)).map(p => p.id)
-  const tilbake = egne.filter(p => vil.has(p.id) && uteNa.has(p.id)).map(p => p.id)
-  const inn = players.value.filter(p => vil.has(p.id) && !erEget(p)).map(p => p.id)
-  matchAbsenceIds.value = skalUt
-  matchPlayerIds.value = inn
-  const svar = await Promise.all([
-    settFravaer(id, skalUt),
-    ...tilbake.map(pid => toggleAbsence(id, pid).then(r => r.ok)),
-    setMatchPlayers(id, inn)
-  ])
-  if (svar.every(Boolean)) return true
-  lesTropp(id)
-  feilet()
-  return false
-}
-
-function troppMed(ider) {
-  const vil = new Set(ider)
-  return players.value.filter(p => vil.has(p.id))
-}
-
-async function byttPaBanen(ny) {
-  await lagreLaget(ny)
-}
-
-// Ut av kampen. Plassen står ledig etterpå: hvem som skal inn bestemmer du.
-async function taUtValgt() {
-  const p = valgtSpiller.value
-  if (!p || !laget.value) return
-  const forPlasser = { ...laget.value.plasser }
-  const forTropp = kampTropp.value.map(x => x.id)
-  slippValg()
-  const ider = forTropp.filter(x => x !== p.id)
-  const ny = Object.fromEntries(Object.entries(forPlasser).filter(([, v]) => v !== p.id))
-  meldEvent('laguttak_endret', { type: 'bane_ut' })
-  const [a] = await Promise.all([settTroppen(ider), lagreLaget(ny, troppMed(ider))])
-  if (!a) return
-  showToast(`${fornavn(p)} er tatt ut av kampen`, 'success', 5000, {
-    action: { label: 'Angre', handler: () => Promise.all([settTroppen(forTropp), lagreLaget(forPlasser, troppMed(forTropp))]) }
-  })
-}
-
-// ── Velgeren: hele troppen, gruppert på lag og ingenting annet ───────────────
-const visVelger = ref(false)
-const velgerPlass = ref(null)
-const velgerSok = ref('')
-function apneVelger(slot = null) {
-  velgerPlass.value = slot
-  velgerSok.value = ''
-  visVelger.value = true
-}
-function lukkVelger() { visVelger.value = false; slippValg() }
-const velgerTittel = computed(() => velgerPlass.value
-  ? positionLabel(positionForSlot(velgerPlass.value, spillform.value))
-  : 'Legg til spillere')
-const velgerLag = computed(() => teamSlugs(match.value?.season_id))
-const velgerGrupper = computed(() => {
-  if (!laget.value) return []
-  const q = velgerSok.value.trim().toLowerCase()
-  const pa = new Set(Object.values(laget.value.plasser))
-  const benk = new Set(laget.value.benk)
-  // Til en plass kan også de på benken velges. Ellers bare de som ikke er med.
-  const kand = players.value
-    .filter(p => !pa.has(p.id) && (velgerPlass.value || !benk.has(p.id)))
-    .filter(p => !q || (p.name || '').toLowerCase().includes(q))
-    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'no'))
-  const rad = p => ({
-    p,
-    pos: (p.positions || []).map(positionLabel).filter(Boolean).join(', '),
-    hvor: benk.has(p.id) ? 'På benken' : ''
-  })
-  const lag = velgerLag.value
-  return [
-    ...lag.map(slug => ({ id: slug, tittel: teamLabel(slug), rader: kand.filter(p => p.primary_team === slug).map(rad) })),
-    { id: 'uten', tittel: 'Uten lag', rader: kand.filter(p => !lag.includes(p.primary_team)).map(rad) }
-  ].filter(g => g.rader.length)
-})
-
-// Til en plass: arket lukkes. Uten plass: arket står åpent, så flere kan
-// legges til etter hverandre. Den nye fyller en ledig plass hvis det er en.
-async function velgSpiller(p) {
-  if (!laget.value) return
-  const slot = velgerPlass.value
-  const basis = { ...laget.value.plasser }
-  const ider = [...new Set([...kampTropp.value.map(x => x.id), p.id])]
-  const tropp = troppMed(ider)
-  let ny
-  if (slot) {
-    visVelger.value = false
-    slippValg()
-    ny = { ...basis, [slot]: p.id }
-  } else {
-    const form = formationFor(spillform.value)
-    const ledig = form.filter(s => !basis[s.id])
-    const passer = ledig.find(s => fitsPosition(p, positionForSlot(s.id, spillform.value))) || ledig[0]
-    ny = passer ? { ...basis, [passer.id]: p.id } : basis
-  }
-  meldEvent('laguttak_endret', { type: 'bane_inn', plass: !!slot })
-  const nyITroppen = !kampTropp.value.some(x => x.id === p.id)
-  await Promise.all([nyITroppen ? settTroppen(ider) : true, lagreLaget(ny, tropp)])
-}
-
-// Et ferdig lag: hele laget inn, plassert slik det pleier å stå. Et
-// utgangspunkt, alt kan endres etterpå.
-async function settOppLag(slug) {
-  const forPlasser = laget.value ? { ...laget.value.plasser } : {}
-  const forTropp = kampTropp.value.map(x => x.id)
-  const tropp = players.value.filter(p => p.primary_team === slug)
-  if (!tropp.length) return
-  visVelger.value = false
-  slippValg()
-  const lag = seasonTeam(slug)
-  const ny = plasserLag(formationFor(spillform.value), tropp, lag ? lagetsPlasser(lag.id, spillform.value) : {}, spillform.value).plasser
-  meldEvent('laguttak_endret', { type: 'ferdig_lag' })
-  const [a] = await Promise.all([settTroppen(tropp.map(p => p.id)), lagreLaget(ny, tropp)])
-  if (!a) return
-  showToast(`${teamLabel(slug)} er satt opp`, 'success', 5000, {
-    action: { label: 'Angre', handler: () => Promise.all([settTroppen(forTropp), lagreLaget(forPlasser, troppMed(forTropp))]) }
-  })
-}
+// Treningskamper før kampdagen er over: tavla er sida. Kampmodus brukes ikke.
+const visTavle = computed(() => !!match.value && erTreningskamp.value && phase.value === 'for' && !isLocked.value)
 
 const matchModeCta = computed(() => matchCta({
   status: mmStatus.value,
@@ -1377,23 +1197,22 @@ function focusSummaryGroup() {
       <p v-if="erTreningskamp && primaryCta.action === 'live' && troppAntall" class="cta-under">{{ troppAntall }} {{ troppAntall === 1 ? 'spiller' : 'spillere' }} i troppen</p>
     </div>
 
+    <!-- Treningskamper settes opp her: ingen klokke, ingen kampmodus. Tavla
+         viser alle lagene som møter samme klubb samme kveld. -->
+    <section v-if="visTavle" class="px-lg mt-lg">
+      <KveldTavle :kamp="match" :spillform="spillform" @endret="lesTropp(match.id)" />
+    </section>
+
     <!-- Laget, åpent. Før kampen slik det er satt opp, mens den går de som er
          på banen nå. Bare til å se på; endringer gjøres i kampoppsettet. -->
-    <section v-if="laget" class="px-lg mt-lg kamp-laget" :data-team="teamColors[0]">
+    <section v-else-if="laget" class="px-lg mt-lg kamp-laget" :data-team="teamColors[0]">
       <div class="kamp-laget__topp">
-        <h2 class="kamp-laget__tittel" :class="{ 'kamp-laget__tittel--valg': kanEndreLaget && baneValg }" aria-live="polite">{{ lagetTittel }}</h2>
+        <h2 class="kamp-laget__tittel">{{ phase === 'live' ? 'På banen nå' : 'Laget' }}</h2>
         <!-- Før kampen: veien til å endre laget står alltid her, ved laget.
              Knappen over er for å starte. Under kampen byttes det i kampmodus. -->
-        <!-- Treningskamper justeres rett på banen. Knappen følger det som er
-             valgt: en spiller kan tas ut, en ledig plass kan fylles. -->
-        <template v-if="kanEndreLaget">
-          <button v-if="valgtSpiller" type="button" class="ds-link kamp-laget__endre" @click="taUtValgt">Ta ut</button>
-          <button v-else-if="baneValg?.slot" type="button" class="ds-link kamp-laget__endre" @click="apneVelger(baneValg.slot)">Velg spiller</button>
-          <button v-else type="button" class="ds-link kamp-laget__endre" @click="apneVelger()">Legg til</button>
-        </template>
-        <button v-else-if="phase === 'for' && !isLocked" type="button" class="ds-link kamp-laget__endre" @click="endreLaget">Endre laget</button>
+        <button v-if="phase === 'for' && !isLocked" type="button" class="ds-link kamp-laget__endre" @click="endreLaget">Endre laget</button>
       </div>
-      <LagBane ref="baneRef" :spillere="lagetSpillere" :spillform="spillform" :plasser="laget.plasser" :benk="laget.benk" :kan-endre="kanEndreLaget" @endre="byttPaBanen" @valg="vedValg" />
+      <LagBane :team="laget.forslag ? lagetsLag : null" :spillere="lagetSpillere" :spillform="spillform" :plasser="laget.plasser || null" :benk="laget.benk || null" />
     </section>
 
     <!-- Seksjonene, alltid lukket ved åpning. Mens kampen går hører troppen og
@@ -1925,34 +1744,6 @@ function focusSummaryGroup() {
             Legg til
           </button>
         </div>
-      </div>
-    </Sheet>
-
-    <!-- Velgeren for laget på banen: hele troppen, gruppert på lag. -->
-    <Sheet :show="visVelger" :title="velgerTittel" stor @close="lukkVelger">
-      <div class="lv">
-        <div v-if="!velgerPlass" class="lv__ferdig">
-          <span class="lv__ferdig-tittel">Ferdig lag</span>
-          <div class="ds-pills" role="group" aria-label="Sett opp et ferdig lag">
-            <button v-for="slug in velgerLag" :key="slug" type="button" class="ds-pill" @click="settOppLag(slug)">{{ teamLabel(slug) }}</button>
-          </div>
-        </div>
-        <input v-model="velgerSok" class="ds-input lv__sok" type="search" autocomplete="off" enterkeyhint="search" placeholder="Søk i troppen" aria-label="Søk i troppen" />
-        <template v-for="g in velgerGrupper" :key="g.id">
-          <h3 class="lv__tittel">{{ g.tittel }}</h3>
-          <ul class="lv__liste">
-            <li v-for="r in g.rader" :key="r.p.id">
-              <button type="button" class="lv__rad" @click="velgSpiller(r.p)">
-                <span class="lv__hvem">
-                  <span class="lv__navn">{{ r.p.name }}</span>
-                  <span v-if="r.pos" class="lv__pos">{{ r.pos }}</span>
-                </span>
-                <span v-if="r.hvor" class="lv__hvor">{{ r.hvor }}</span>
-              </button>
-            </li>
-          </ul>
-        </template>
-        <p v-if="!velgerGrupper.length" class="lv__tomt">{{ velgerSok.trim() ? 'Ingen treff' : 'Alle er med i kampen' }}</p>
       </div>
     </Sheet>
 
@@ -2929,37 +2720,7 @@ function focusSummaryGroup() {
   letter-spacing: normal;
   color: var(--ds-color-text-secondary);
 }
-.kamp-laget__tittel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kamp-laget__tittel--valg { color: var(--ds-color-text-primary); }
-.kamp-laget__endre { flex: none; }
 .kamp-laget :deep(.lb) { max-width: 380px; }
-
-/* Velgeren for laget på banen */
-.lv { display: flex; flex-direction: column; }
-.lv__ferdig {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-md);
-  margin-bottom: var(--ds-space-lg);
-}
-.lv__ferdig-tittel { font-weight: var(--ds-weight-semibold); color: var(--ds-color-text-primary); }
-.lv__sok { min-height: 52px; border-radius: var(--ds-radius-full); padding-inline: var(--ds-space-20); }
-.lv__tittel {
-  margin: var(--ds-space-lg) 0 var(--ds-space-xs);
-  font-size: var(--ds-text-sm); font-weight: var(--ds-weight-semibold); letter-spacing: normal;
-  color: var(--ds-color-text-tertiary);
-}
-.lv__liste { list-style: none; margin: 0; padding: 0; }
-.lv__liste li + li { border-top: var(--ds-border-width) solid var(--ds-color-border-light); }
-.lv__rad {
-  width: 100%; min-height: 60px; padding: var(--ds-space-sm) 0;
-  display: flex; align-items: center; gap: var(--ds-space-12);
-  border: 0; background: none; text-align: left; font: inherit; color: var(--ds-color-text-primary);
-  cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.lv__hvem { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.lv__navn { font-weight: var(--ds-weight-semibold); }
-.lv__pos { font-size: var(--ds-text-sm); color: var(--ds-color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lv__hvor { flex: none; font-size: var(--ds-text-sm); color: var(--ds-color-text-tertiary); }
-.lv__tomt { margin: var(--ds-space-lg) 0; color: var(--ds-color-text-tertiary); }
 
 .detail-disclosures {
   display: flex;

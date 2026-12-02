@@ -101,7 +101,9 @@ onMounted(async () => {
   const fraLager = kjent?.kind === 'treningskamp' && !sesjonFraLager(matchId)?.lineup ? undefined : sesjonFraLager(matchId)
   const harSesjon = kveldLager.sesjoner.has(matchId) || sesjonKjent(matchId) || fraLager !== undefined
   const harFravaer = kjent && (kveldLager.fravaer.has(kjent.season_id) || fravaerKjent(kjent.season_id))
-  if (kjent && players.value.length && harSesjon && harFravaer) {
+  // Treningskamper har ikke noe oppsett her (se under): ingen bane før vi vet
+  // om kampen går.
+  if (kjent && kjent.kind !== 'treningskamp' && players.value.length && harSesjon && harFravaer) {
     const lagret = kveldLager.sesjoner.has(matchId) ? kveldLager.sesjoner.get(matchId)
       : sesjonKjent(matchId) ? session.value : fraLager
     if (!lagret || lagret.status === 'setup') {
@@ -139,6 +141,12 @@ onMounted(async () => {
     // Avslutter du kampen mens du STÅR her, blir du: sammendraget rett etter
     // sluttsignalet er hele poenget med ferdig-skjermen.
     if (session.value?.status === 'finished') {
+      router.replace(`/kamp/${matchId}`)
+      return
+    }
+    // Treningskamper har ingen klokke: de settes opp på kampsida. Bare en
+    // kamp som alt går (startet før dette ble endret) får bli her.
+    if (match.value.kind === 'treningskamp' && !['running', 'paused'].includes(session.value?.status)) {
       router.replace(`/kamp/${matchId}`)
       return
     }
@@ -624,6 +632,23 @@ function tomBanen() {
   })
 }
 
+// Hvem som er med i en annen kamp samme kveld: laget minus frafall, pluss de
+// som er hentet inn.
+const iAnnenKamp = computed(() => {
+  const ut = new Map()
+  kveld.value.forEach((m, i) => {
+    if (m.id === matchId) return
+    const lag = teamColorsForMatch(m)
+    const ute = new Set(altFravaer.value.filter(a => a.match_id === m.id).map(a => a.player_id))
+    const inn = new Set(alleInnlan.value.filter(a => a.match_id === m.id).map(a => a.player_id))
+    for (const p of players.value) {
+      if (ut.has(p.id)) continue
+      if (inn.has(p.id) || (p.primary_team && lag.includes(p.primary_team) && !ute.has(p.id))) ut.set(p.id, i + 1)
+    }
+  })
+  return ut
+})
+
 const visLeggTil = ref(false)
 const leggTilPlass = ref(null)
 const sokTropp = ref('')
@@ -636,24 +661,33 @@ function apneLeggTil() {
 function lukkLeggTil() { visLeggTil.value = false }
 const leggTilTittel = computed(() => leggTilPlass.value ? slotLabel(leggTilPlass.value, SPILLFORM) : 'Legg til i troppen')
 
-// Hele troppen, gruppert på lag og ingenting annet: samme velger som på
-// kampsida. Hvem som spiller en annen kamp samme kveld, styrer ikke lista.
+// Rekkefølgen: de som passer plassen, så laget til kampen, så de andre lagene.
+// De som alt spiller en annen kamp ligger nederst. De kan fortsatt velges.
 const leggTilGrupper = computed(() => {
   const q = sokTropp.value.trim().toLowerCase()
   const iTroppen = new Set(squad.value.map(p => p.id))
   const rekke = teamSlugs(match.value?.season_id)
+  const egne = matchColors.value
+  const rang = p => egne.includes(p.primary_team) ? 0 : 1 + (rekke.indexOf(p.primary_team) < 0 ? rekke.length : rekke.indexOf(p.primary_team))
+  const pos = leggTilPlass.value ? positionForSlot(leggTilPlass.value, SPILLFORM) : null
   const kand = [...(leggTilPlass.value ? unassigned.value : []), ...players.value.filter(p => !iTroppen.has(p.id))]
     .filter(p => !q || (p.name || '').toLowerCase().includes(q))
-    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'no'))
-    .map(p => ({
-      p,
-      pos: (p.positions || []).map(positionLabel).filter(Boolean).join(', '),
-      hvor: iTroppen.has(p.id) ? 'På benken' : ''
-    }))
-  return [
-    ...rekke.map(slug => ({ tittel: teamLabel(slug), rader: kand.filter(r => r.p.primary_team === slug) })),
-    { tittel: 'Uten lag', rader: kand.filter(r => !rekke.includes(r.p.primary_team)) }
-  ].filter(g => g.rader.length)
+    .sort((a, b) => rang(a) - rang(b) || (a.name || '').localeCompare(b.name || '', 'no'))
+    .map(p => {
+      const annen = iTroppen.has(p.id) ? 0 : (iAnnenKamp.value.get(p.id) || 0)
+      return {
+        p, annen,
+        lag: teamLabel(p.primary_team) || '–',
+        pos: (p.positions || []).map(positionLabel).filter(Boolean).join(', '),
+        hvor: iTroppen.has(p.id) ? 'På benken' : annen ? `Kamp ${annen}` : ''
+      }
+    })
+  const ledige = kand.filter(r => !r.annen)
+  const grupper = pos
+    ? [{ tittel: 'Passer her', rader: ledige.filter(r => fitsPosition(r.p, pos)) }, { tittel: 'Resten av troppen', rader: ledige.filter(r => !fitsPosition(r.p, pos)) }]
+    : [{ tittel: 'Ledige', rader: ledige }]
+  grupper.push({ tittel: 'Spiller en annen kamp', rader: kand.filter(r => r.annen), svak: true })
+  return grupper.filter(g => g.rader.length)
 })
 
 // Inn i troppen: en fra laget som var tatt ut, kommer tilbake. Andre hentes inn.
@@ -1532,7 +1566,8 @@ const summary = computed(() =>
           <h3 class="lt__tittel">{{ g.tittel }}</h3>
           <ul class="lt__liste">
             <li v-for="r in g.rader" :key="r.p.id">
-              <button type="button" class="lt__rad" @click="velgFraTropp(r.p)">
+              <button type="button" class="lt__rad" :class="{ 'lt__rad--svak': g.svak }" @click="velgFraTropp(r.p)">
+                <span class="lt__lag">{{ r.lag }}</span>
                 <span class="lt__hvem">
                   <span class="lt__navn">{{ r.p.name }}</span>
                   <span v-if="r.pos" class="lt__pos">{{ r.pos }}</span>
@@ -1950,6 +1985,13 @@ const summary = computed(() =>
   display: flex; align-items: center; gap: var(--ds-space-12);
   border: 0; background: none; text-align: left; font: inherit; color: var(--ds-color-text-primary);
   cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.lt__rad--svak { opacity: .6; }
+.lt__lag {
+  flex: none; min-width: 32px; height: 28px; padding: 0 var(--ds-space-sm);
+  display: inline-grid; place-items: center;
+  border-radius: var(--ds-radius-full); background: var(--ds-color-bg-subtle);
+  font-size: var(--ds-text-xs); font-weight: var(--ds-weight-bold); color: var(--ds-color-text-secondary);
 }
 .lt__hvem { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lt__navn { font-weight: var(--ds-weight-semibold); }

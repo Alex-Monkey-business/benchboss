@@ -147,8 +147,8 @@ function computeClock(sess, nowMs) {
 let pending = 0
 let gen = 0
 // Skrivekøen for oppstillinger fra kampsida (lagreOppstilling).
-let oppsettKo = Promise.resolve()
-let oppsettNr = 0
+const oppsettKo = new Map()
+const oppsettNr = new Map()
 
 function applyState(matchId, st) {
   if (!st) return
@@ -509,28 +509,37 @@ export function useMatchMode() {
     await rpc('mm_lagre_oppsett', { p_match: matchId, p_lineup: patch.lineup }, matchId)
   }
 
-  // Oppstillingen endret fra kampsida, der laget justeres rett på banen.
-  // Flata flytter seg i samme trykk. Skrivene går i kø, så to raske trykk
-  // lander i rekkefølge, og bare det siste svaret får tegne skjermen på nytt.
-  // Rører aldri en kamp i gang. false = ikke lagret.
+  // Oppstillingen skrevet fra tavla på kampsida, der treningskamper settes
+  // opp uten kampmodus. Flata flytter seg i samme trykk. Skrivene går i kø
+  // per kamp, så to raske trykk lander i rekkefølge, og bare det siste svaret
+  // får tegne skjermen på nytt. Rører aldri en kamp i gang. false = ikke lagret.
   async function lagreOppstilling(matchId, lineup) {
-    if (session.value?.match_id === matchId) {
+    const min = session.value?.match_id === matchId
+    if (min) {
       if (session.value.status !== 'setup') return false
       session.value = { ...session.value, lineup }
     }
     huskOppstilt([[matchId, lineup]])
     if (!isSupabaseConfigured) {
+      // Demo: sesjonen leses fra DEMO_SESSIONS når kampsida åpnes igjen.
+      DEMO_SESSIONS[matchId] = { period: 1, ...(DEMO_SESSIONS[matchId] || {}), match_id: matchId, status: 'setup', lineup }
       if (!statusByMatch.value[matchId]) husk(matchId, 'setup')
       return true
     }
-    const nr = ++oppsettNr
-    const skriv = oppsettKo.then(() => supabase.rpc('mm_lagre_oppsett', { p_match: matchId, p_lineup: lineup }))
-    oppsettKo = skriv.then(() => {}, () => {})
+    const nr = (oppsettNr.get(matchId) || 0) + 1
+    oppsettNr.set(matchId, nr)
+    const skriv = (oppsettKo.get(matchId) || Promise.resolve())
+      .then(() => supabase.rpc('mm_lagre_oppsett', { p_match: matchId, p_lineup: lineup }))
+    oppsettKo.set(matchId, skriv.then(() => {}, () => {}))
     let svar
     try { svar = await skriv } catch (e) { svar = { error: e } }
-    if (nr !== oppsettNr) return !svar.error
-    if (svar.error) { await fetchSession(matchId); return false }
-    applyState(matchId, svar.data)
+    if (svar.error) return false
+    if (nr !== oppsettNr.get(matchId)) return true
+    const s = svar.data?.session || null
+    // Sesjonen som står åpen i appen følger med. Andre kamper samme kveld
+    // huskes bare i kartene, så den åpne kampen ikke byttes ut under føttene.
+    if (session.value?.match_id === matchId) session.value = s
+    else { husk(matchId, s?.status); huskOppstilt([[matchId, s?.lineup || null]]) }
     return svar.data?.ok !== false
   }
 

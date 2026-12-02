@@ -35,20 +35,20 @@ export function matchCta({ status, hasLineup, hasResult, kind, matchDate, matchT
   // kampsida er stedet du leser den — spilletid, scorere, referat.
   if (status === 'finished' || hasResult) return null
 
+  // Treningskamper har ingen klokke og ingen spilletid: de forberedes på
+  // kampsida, der lagene settes opp. Da finnes det ingen kamp å starte.
+  if (kind === 'treningskamp') return null
+
   // Avspark + 1,5 t har passert uten at noe ble registrert. Kampen er over
   // uansett, og en klokke som starter på null hjelper ingen.
   const mins = minutesToKickoff(matchDate, matchTime, now)
   if (mins !== null && mins < -90) return null
 
-  // I treningskamper plasserer kampoppsettet laget selv, også når ingenting
-  // er lagret. Da står laget, og knappen skal si det samme som for et lag
-  // noen har satt opp.
-  const lagStar = hasLineup || (kind === 'treningskamp' && hasLineup === false)
   // hasLineup undefined = vi vet ikke ennå. Da sier knappen ingenting om
   // laget: «Sett opp lag» om et lag som står klart, får treneren til å tro at
   // oppsettet er borte.
   if (hasLineup === undefined) return { label: 'Kampoppsett', tone: 'quiet', icon: 'grid' }
-  return lagStar
+  return hasLineup
     ? { label: 'Start kamp', tone: 'start', icon: 'play' }
     : { label: 'Sett opp lag', tone: 'start', icon: 'grid' }
 }

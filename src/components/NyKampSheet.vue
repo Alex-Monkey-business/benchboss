@@ -149,12 +149,12 @@ async function lagre() {
   tom = true
   showToast(laget.length > 1 ? `${laget.length} kamper er lagt til` : 'Kampen er lagt til', 'success')
   emit('close')
-  // Flere kamper: rett til banen for den første, med de andre ett trykk unna.
+  // Flere kamper: rett til den første, der alle kveldens lag står på tavla.
   // Arket må være ute av historikken først, ellers tar lukkingen navigeringen tilbake.
   if (laget.length > 1) {
     await nextTick()
     await naarRolig()
-    router.push(`/kamp/${laget[0].id}/live`)
+    router.push(`/kamp/${laget[0].id}`)
   }
 }
 </script>

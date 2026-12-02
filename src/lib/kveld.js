@@ -37,3 +37,60 @@ export function kampeneSammeKveld(kamp, alle) {
       m.match_date === kamp.match_date && klubb(m) === mot)
     .sort((a, b) => tid(a).localeCompare(tid(b)) || plass(a) - plass(b) || (a.id < b.id ? -1 : 1))
 }
+
+// ── Tavla: hvem spiller hvor, på tvers av kveldens lag ──────────────────────
+// tilstand: { [kampId]: { plasser: { slotId: spillerId }, tropp: [spillerId] } }
+// Et sted er { kamp, slot } (en plass på banen) eller { kamp, benk: spillerId }.
+// Funksjonene endrer ikke det de får inn.
+const kopi = t => Object.fromEntries(Object.entries(t).map(([id, k]) => [id, { plasser: { ...k.plasser }, tropp: [...k.tropp] }]))
+function avBanen(k, id) {
+  for (const [slot, hvem] of Object.entries(k.plasser)) if (hvem === id) delete k.plasser[slot]
+}
+function utAv(k, id) {
+  avBanen(k, id)
+  k.tropp = k.tropp.filter(x => x !== id)
+}
+export const hvemStar = (t, x) => (x.slot ? t[x.kamp]?.plasser[x.slot] || null : x.benk || null)
+
+// To steder bytter innhold. To på banen bytter plass, en fra benken går inn
+// for en på banen, og mellom to lag bytter spillerne lag. Er det ene stedet
+// en ledig plass, flytter spilleren dit.
+export function flytt(tilstand, a, b) {
+  const pa = hvemStar(tilstand, a)
+  const pb = hvemStar(tilstand, b)
+  if ((!pa && !pb) || pa === pb) return tilstand
+  const t = kopi(tilstand)
+  const annetLag = a.kamp !== b.kamp
+  const los = (x, id) => {
+    if (!id) return
+    if (annetLag) utAv(t[x.kamp], id)
+    else if (x.slot) delete t[x.kamp].plasser[x.slot]
+  }
+  const sett = (x, id) => {
+    if (!id) return
+    const k = t[x.kamp]
+    avBanen(k, id)
+    if (x.slot) k.plasser[x.slot] = id
+    if (!k.tropp.includes(id)) k.tropp.push(id)
+  }
+  los(a, pa); los(b, pb)
+  sett(b, pa); sett(a, pb)
+  return t
+}
+
+// Ut av én kamp. Plassen står ledig etterpå.
+export function taUt(tilstand, kamp, id) {
+  const t = kopi(tilstand)
+  utAv(t[kamp], id)
+  return t
+}
+
+// Inn i én kamp, på en bestemt plass eller på benken. Rører ikke andre kamper:
+// en spiller kan spille for to lag samme kveld.
+export function leggTil(tilstand, kamp, id, slot = null) {
+  const t = kopi(tilstand)
+  const k = t[kamp]
+  if (slot) { avBanen(k, id); k.plasser[slot] = id }
+  if (!k.tropp.includes(id)) k.tropp.push(id)
+  return t
+}
