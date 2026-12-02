@@ -18,7 +18,7 @@ import { useToast } from '../composables/useToast'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Sheet from '../components/Sheet.vue'
 import Skeleton from '../components/Skeleton.vue'
-import { kveldLager } from '../lib/kveld'
+import { kveldLager, kampeneSammeKveld } from '../lib/kveld'
 import DisclosureSection from '../components/DisclosureSection.vue'
 import MatchPlayingTime from '../components/MatchPlayingTime.vue'
 import TeamCrest from '../components/TeamCrest.vue'
@@ -754,9 +754,12 @@ const primaryCta = computed(() => {
   return matchModeCta.value ? { ...matchModeCta.value, action: 'live' } : null
 })
 
+// Flere treningskamper samme kveld: lagene fordeles på tvers av kampene, så
+// «Endre laget» går til kvelden. Banen for én kamp åpnes derfra.
 function endreLaget() {
   meldEvent('endre_laget', { fra: 'kampside' })
-  router.push(`/kamp/${match.value.id}/live`)
+  const flere = kampeneSammeKveld(match.value, matches.value).length > 1
+  router.push(`/kamp/${match.value.id}/${flere ? 'lagene' : 'live'}`)
 }
 
 function runPrimaryCta() {

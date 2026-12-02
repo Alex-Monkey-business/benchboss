@@ -586,6 +586,13 @@ watch(() => kveld.value.map(m => m.id).join(), async () => {
   andre.forEach(id => kveldLager.sesjoner.set(id, (data || []).find(x => x.match_id === id) || null))
 }, { immediate: true })
 
+// Hvem som spiller hvilken kamp fordeles for hele kvelden, ikke her.
+function tilLagene() {
+  huskSesjon()
+  flushLineupSave()
+  router.replace(`/kamp/${matchId}/lagene`)
+}
+
 function byttKamp(id) {
   if (id === matchId) return
   huskSesjon()
@@ -1421,6 +1428,7 @@ const summary = computed(() =>
     <div v-else-if="phase === 'setup'" class="mm__setup">
       <div class="mm__setup-head">
         <div v-if="kveldPiller.length" class="ds-pills ds-pills--bred mm__kveld" role="group" aria-label="Kampene denne kvelden">
+          <button type="button" class="ds-pill mm__kveld-lagene" @click="tilLagene">Lagene</button>
           <button
             v-for="k in kveldPiller"
             :key="k.id"
@@ -1428,7 +1436,7 @@ const summary = computed(() =>
             :class="['ds-pill', { 'ds-pill--active': k.valgt }]"
             :aria-pressed="k.valgt ? 'true' : 'false'"
             @click="byttKamp(k.id)"
-          >{{ k.navn }}<span v-if="k.lag" class="mm__kveld-lag">{{ k.lag }}</span></button>
+          >{{ k.lag || k.navn }}</button>
         </div>
         <h1 v-else class="mm__h1">Sett opp laget</h1>
         <transition name="mm-saved">

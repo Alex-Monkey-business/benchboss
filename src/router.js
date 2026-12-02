@@ -74,6 +74,11 @@ const routes = [
     component: () => import('./views/MatchModeView.vue')
   },
   {
+    path: '/kamp/:id/lagene',
+    name: 'kveld-lag',
+    component: () => import('./views/KveldLagView.vue')
+  },
+  {
     path: '/statistikk',
     name: 'statistikk',
     component: () => import('./views/StatistikkView.vue')

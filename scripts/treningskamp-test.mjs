@@ -54,7 +54,7 @@ await vent(1200)
 const ider=kamper(KLUBB)
 ok('to treningskamper ligger i basen', ider.length===2, String(ider.length))
 ok('kampene har hvert sitt lag', new Set(sql(`select home_team from matches where id in ('${ider.join("','")}')`).split('\n')).size===2)
-ok('kampvelgeren viser begge kampene', await p.locator('.mm__kveld .ds-pill').count()===2)
+ok('kampvelgeren viser begge kampene', await p.locator('.mm__kveld .ds-pill:not(.mm__kveld-lagene)').count()===2)
 ok('bunnmenyen er borte i oppsettet, banen har plassen', await p.locator('.bottom-nav').count()===0 || !(await p.locator('.bottom-nav').isVisible()))
 const start=await banen()
 ok('laget står ferdig plassert', start.filter(Boolean).length>0, start.filter(Boolean).length+' på banen')
@@ -101,17 +101,40 @@ ok('valgt spiller står på plassen', !!(await banen())[0], valgt+' → '+(await
 ok('plassen er lagret', sql(`select count(*) from jsonb_object_keys((select lineup - 'plan' from match_sessions where match_id='${M}'))`)==='1')
 
 // ── Bytt kamp ────────────────────────────────────────────────────────────────
-await p.locator('.mm__kveld .ds-pill').nth(1).click()
+await p.locator('.mm__kveld .ds-pill:not(.mm__kveld-lagene)').nth(1).click()
 await vent(150)
 ok('byttet tegner banen med én gang, uten lasting', await p.locator('.mm__loading').count()===0 && await p.locator('.mm__setup .marker').count()>0 && !p.url().includes(M))
 await p.waitForURL(u=>!u.pathname.includes(M),{timeout:15000}); await p.locator('.mm__setup .marker').first().waitFor(); await vent(1200)
 ok('kampvelgeren bytter kamp', ider.some(id=>id!==M && p.url().includes(id)))
 ok('den andre kampen har sitt eget lag på banen', (await banen()).filter(Boolean).length>0)
 // Tilbake til den første: oppstillingen står som du forlot den, også med én gang.
-await p.locator('.mm__kveld .ds-pill').nth(0).click(); await vent(150)
+await p.locator('.mm__kveld .ds-pill:not(.mm__kveld-lagene)').nth(0).click(); await vent(150)
 ok('tilbake til første kamp: samme oppstilling med én gang', (await banen()).filter(Boolean).length===1 && (await banen())[0]===valgt.split(' ')[0], (await banen()).join(','))
 await vent(1500)
 ok('og den står etter at fersk tilstand er hentet', (await banen()).filter(Boolean).length===1, (await banen()).join(','))
+
+// ── Lagene i kveld ───────────────────────────────────────────────────────────
+// Én flytting oppdaterer begge kampene: ut av den ene, inn i den andre.
+await p.locator('.mm__kveld-lagene').click()
+await p.waitForURL(/\/lagene$/,{timeout:15000}); await p.locator('.kl__spiller').first().waitFor()
+ok('lagene: én kolonne per kamp', await p.locator('.kl__kol').count()===ider.length)
+const flyttes=(await p.locator('.kl__kol').nth(1).locator('.kl__navn').first().innerText()).trim()
+const tell=q=>Number(sql(q))
+const forInn=tell(`select count(*) from match_players where match_id in (${ider.map(i=>`'${i}'`).join(',')})`)
+const forUte=tell(`select count(*) from match_absences where match_id in (${ider.map(i=>`'${i}'`).join(',')})`)
+await p.locator('.kl__kol').nth(1).locator('.kl__spiller').first().click()
+await p.locator('.kl__valg-rad').first().waitFor()
+ok('lagene: arket tilbyr flytting', /^Flytt til /.test((await p.locator('.kl__valg-rad').first().innerText()).trim()))
+await p.locator('.kl__valg-rad').first().click(); await vent(1500)
+ok('lagene: spilleren står i den nye kolonnen', (await p.locator('.kl__kol').nth(0).locator('.kl__navn').allInnerTexts()).map(x=>x.trim()).includes(flyttes), flyttes)
+ok('lagene: og ikke i den gamle', !(await p.locator('.kl__kol').nth(1).locator('.kl__navn').allInnerTexts()).map(x=>x.trim()).includes(flyttes))
+ok('lagene: begge kampene er oppdatert i basen',
+  tell(`select count(*) from match_players where match_id in (${ider.map(i=>`'${i}'`).join(',')})`)===forInn+1 &&
+  tell(`select count(*) from match_absences where match_id in (${ider.map(i=>`'${i}'`).join(',')})`)===forUte+1)
+await p.locator('.kl__nullstill').click(); await vent(1500)
+ok('lagene: tilbake til lagene tømmer unntakene',
+  tell(`select count(*) from match_players where match_id in (${ider.map(i=>`'${i}'`).join(',')})`)===0 &&
+  tell(`select count(*) from match_absences where match_id in (${ider.map(i=>`'${i}'`).join(',')})`)===0)
 
 // ── Blank start ──────────────────────────────────────────────────────────────
 await nyKamp(BLANK,{antall:2,blank:true})
